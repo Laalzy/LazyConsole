@@ -1,2 +1,2 @@
-# L0LeR-Console
-A hack for Slendytubbies Plus.
+# LazyConsole
+A Console hack for Slendytubbies Plus.
