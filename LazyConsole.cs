@@ -6,18 +6,15 @@ using UnityEngine;
 
 namespace LazyConsole
 {
-    [BepInPlugin("com.laalzy.lazyconsole", "LazyConsole", "1.2.0")]
+    [BepInPlugin("com.laalzy.lazyconsole", "LazyConsole", "1.3.0")]
     public class MainMod : BaseUnityPlugin
     {
         public static MainMod Instance;
 
         private bool showMenu = true;
         private bool cursorUnlocked = false;
-        private Rect windowRect = new Rect(20, 20, 350, 540);
+        private Rect windowRect = new Rect(20, 20, 420, 620);
         private Vector2 scrollPos = Vector2.zero;
-
-        private CursorLockMode prevLockState = CursorLockMode.Locked;
-        private bool prevCursorVisible = false;
 
         private bool tabPlayer = true;
         private bool subTabPlayer = true;
@@ -32,8 +29,19 @@ namespace LazyConsole
         private float noClipSpeed = 15f;
         private string noClipSpeedStr = "15";
 
-        private float speedMultiplier = 1f;
+        private string walkSpeedStr = "3.2";
+        private string sprintSpeedStr = "6";
+        private string crouchSpeedStr = "1.7";
+        private string jumpMultiplierStr = "1";
+
+        private bool overrideWalk = false;
+        private bool overrideSprint = false;
+        private bool overrideCrouch = false;
+        private float customWalkSpeed = 3.2f;
+        private float customSprintSpeed = 6f;
+        private float customCrouchSpeed = 1.7f;
         private float jumpMultiplier = 1f;
+
         private string playerFovStr = "82";
         private float customPlayerFov = 82f;
         private bool overridePlayerFov = false;
@@ -49,6 +57,8 @@ namespace LazyConsole
         private float bodyWalk = 3.2f, bodySprint = 6f, bodyCrouch = 1.7f, bodyJump = 0.9f;
 
         private bool freezeMonster = false;
+        private bool savedIsActivated = false;
+        private TinkyWinkyAI.SlenderState savedAIState = TinkyWinkyAI.SlenderState.Dormant;
         private bool showMonsterDistance = true;
 
         private string aiWidthStr = "1";
@@ -89,16 +99,16 @@ namespace LazyConsole
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.F1))
-               {
-                 showMenu = !showMenu;
-               }
+            {
+                showMenu = !showMenu;
+            }
 
             if (Input.GetKeyDown(KeyCode.L))
-               {
-                 cursorUnlocked = !cursorUnlocked;
-                 Cursor.visible = cursorUnlocked;
-                 Cursor.lockState = cursorUnlocked ? CursorLockMode.None : CursorLockMode.Locked;
-               }
+            {
+                cursorUnlocked = !cursorUnlocked;
+                Cursor.visible = cursorUnlocked;
+                Cursor.lockState = cursorUnlocked ? CursorLockMode.None : CursorLockMode.Locked;
+            }
 
             if (Input.GetKeyDown(KeyCode.V))
             {
@@ -134,8 +144,9 @@ namespace LazyConsole
                     fpsJump = cachedFps.jumpHeight;
                     fpsDefaultsSaved = true;
                 }
-                cachedFps.walkSpeed = fpsWalk * speedMultiplier;
-                cachedFps.runSpeed = fpsRun * speedMultiplier;
+
+                cachedFps.walkSpeed = overrideWalk ? customWalkSpeed : fpsWalk;
+                cachedFps.runSpeed = overrideSprint ? customSprintSpeed : fpsRun;
                 cachedFps.jumpHeight = fpsJump * jumpMultiplier;
 
                 if (overridePlayerFov && cachedFps.playerCamera != null)
@@ -157,9 +168,10 @@ namespace LazyConsole
                     bodyJump = cachedBodycam.jumpHeight;
                     bodyDefaultsSaved = true;
                 }
-                cachedBodycam.walkSpeed = bodyWalk * speedMultiplier;
-                cachedBodycam.sprintSpeed = bodySprint * speedMultiplier;
-                cachedBodycam.crouchSpeed = bodyCrouch * speedMultiplier;
+
+                cachedBodycam.walkSpeed = overrideWalk ? customWalkSpeed : bodyWalk;
+                cachedBodycam.sprintSpeed = overrideSprint ? customSprintSpeed : bodySprint;
+                cachedBodycam.crouchSpeed = overrideCrouch ? customCrouchSpeed : bodyCrouch;
                 cachedBodycam.jumpHeight = bodyJump * jumpMultiplier;
             }
 
@@ -213,6 +225,43 @@ namespace LazyConsole
             }
         }
 
+        private void ToggleFreezeMonster(bool newFreeze)
+        {
+            freezeMonster = newFreeze;
+            if (cachedMainAI == null) return;
+
+            if (freezeMonster)
+            {
+                savedIsActivated = cachedMainAI.isActivated;
+                savedAIState = cachedMainAI.currentState;
+            }
+            else
+            {
+                bool shouldBeActive = savedIsActivated || TubbyCustard.collectedCustardsCount > 0;
+                TinkyWinkyAI.SlenderState restoredState = (shouldBeActive && savedAIState == TinkyWinkyAI.SlenderState.Dormant)
+                    ? TinkyWinkyAI.SlenderState.StalkingFog
+                    : savedAIState;
+
+                RestoreAIState(cachedMainAI, shouldBeActive, restoredState);
+
+                foreach (var clone in spawnedClones)
+                {
+                    if (clone != null)
+                    {
+                        var cloneAI = clone.GetComponent<TinkyWinkyAI>();
+                        if (cloneAI != null)
+                            RestoreAIState(cloneAI, shouldBeActive, restoredState);
+                    }
+                }
+            }
+        }
+
+        private void RestoreAIState(TinkyWinkyAI ai, bool active, TinkyWinkyAI.SlenderState state)
+        {
+            ai.isActivated = active;
+            ai.currentState = state;
+        }
+
         private void OnGUI()
         {
             if (showMonsterDistance && cachedMainAI != null && cachedMainAI.gameObject.activeInHierarchy)
@@ -229,55 +278,119 @@ namespace LazyConsole
 
         private void DrawMenu(int id)
         {
+            GUILayout.Space(5);
             scrollPos = GUILayout.BeginScrollView(scrollPos);
 
-            if (GUILayout.Button("Player Settings"))
+            if (GUILayout.Button("Player Settings", GUILayout.Height(28)))
                 tabPlayer = !tabPlayer;
 
             if (tabPlayer)
             {
                 GUILayout.BeginVertical("box");
+                GUILayout.Space(4);
 
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Player Settings"))
+                if (GUILayout.Button("Player Settings", GUILayout.Height(24)))
                 {
                     subTabPlayer = true;
                     subTabBodycam = false;
                 }
-                if (GUILayout.Button("BodyCam Settings"))
+                if (GUILayout.Button("BodyCam Settings", GUILayout.Height(24)))
                 {
                     subTabPlayer = false;
                     subTabBodycam = true;
                 }
                 GUILayout.EndHorizontal();
 
-                GUILayout.Space(5);
+                GUILayout.Space(10);
 
                 if (subTabPlayer)
                 {
                     godMode = GUILayout.Toggle(godMode, " God Mode");
+                    GUILayout.Space(4);
 
-                    bool newNoClip = GUILayout.Toggle(noClip, " NoClip");
+                    bool newNoClip = GUILayout.Toggle(noClip, " NoClip [V]");
                     if (newNoClip != noClip)
                     {
                         noClip = newNoClip;
                         SetCharacterController(!noClip);
                     }
 
+                    GUILayout.Space(8);
+
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label("NoClip Speed:", GUILayout.Width(100));
-                    noClipSpeedStr = GUILayout.TextField(noClipSpeedStr, GUILayout.Width(80));
-                    if (GUILayout.Button("Apply"))
+                    GUILayout.Label("NoClip Speed:", GUILayout.Width(120));
+                    noClipSpeedStr = GUILayout.TextField(noClipSpeedStr, GUILayout.Width(90));
+                    if (GUILayout.Button("Apply", GUILayout.Height(22)))
                     {
                         if (TryParseFloat(noClipSpeedStr, out float val))
                             noClipSpeed = Mathf.Max(0.1f, val);
                     }
                     GUILayout.EndHorizontal();
 
+                    GUILayout.Space(6);
+
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label("Player FOV:", GUILayout.Width(100));
-                    playerFovStr = GUILayout.TextField(playerFovStr, GUILayout.Width(80));
-                    if (GUILayout.Button("Apply"))
+                    GUILayout.Label("Walk Speed:", GUILayout.Width(120));
+                    walkSpeedStr = GUILayout.TextField(walkSpeedStr, GUILayout.Width(90));
+                    if (GUILayout.Button("Apply", GUILayout.Height(22)))
+                    {
+                        if (TryParseFloat(walkSpeedStr, out float val))
+                        {
+                            customWalkSpeed = Mathf.Max(0f, val);
+                            overrideWalk = true;
+                        }
+                    }
+                    GUILayout.EndHorizontal();
+
+                    GUILayout.Space(6);
+
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Sprint Speed:", GUILayout.Width(120));
+                    sprintSpeedStr = GUILayout.TextField(sprintSpeedStr, GUILayout.Width(90));
+                    if (GUILayout.Button("Apply", GUILayout.Height(22)))
+                    {
+                        if (TryParseFloat(sprintSpeedStr, out float val))
+                        {
+                            customSprintSpeed = Mathf.Max(0f, val);
+                            overrideSprint = true;
+                        }
+                    }
+                    GUILayout.EndHorizontal();
+
+                    GUILayout.Space(6);
+
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Crouch Speed:", GUILayout.Width(120));
+                    crouchSpeedStr = GUILayout.TextField(crouchSpeedStr, GUILayout.Width(90));
+                    if (GUILayout.Button("Apply", GUILayout.Height(22)))
+                    {
+                        if (TryParseFloat(crouchSpeedStr, out float val))
+                        {
+                            customCrouchSpeed = Mathf.Max(0f, val);
+                            overrideCrouch = true;
+                        }
+                    }
+                    GUILayout.EndHorizontal();
+
+                    GUILayout.Space(6);
+
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Jump Multiplier:", GUILayout.Width(120));
+                    jumpMultiplierStr = GUILayout.TextField(jumpMultiplierStr, GUILayout.Width(90));
+                    if (GUILayout.Button("Apply", GUILayout.Height(22)))
+                    {
+                        if (TryParseFloat(jumpMultiplierStr, out float val))
+                            jumpMultiplier = Mathf.Max(0.1f, val);
+                    }
+                    GUILayout.EndHorizontal();
+
+                    GUILayout.Space(6);
+
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("Player FOV:", GUILayout.Width(120));
+                    playerFovStr = GUILayout.TextField(playerFovStr, GUILayout.Width(90));
+                    if (GUILayout.Button("Apply", GUILayout.Height(22)))
                     {
                         if (TryParseFloat(playerFovStr, out float val))
                         {
@@ -287,16 +400,15 @@ namespace LazyConsole
                     }
                     GUILayout.EndHorizontal();
 
-                    GUILayout.Label($"Player Speed: {speedMultiplier:F1}x");
-                    speedMultiplier = GUILayout.HorizontalSlider(speedMultiplier, 0.5f, 5f);
+                    GUILayout.Space(10);
 
-                    GUILayout.Label($"Jump Height: {jumpMultiplier:F1}x");
-                    jumpMultiplier = GUILayout.HorizontalSlider(jumpMultiplier, 0.5f, 5f);
-
-                    if (GUILayout.Button("Reset Player Stats"))
+                    if (GUILayout.Button("Reset Player Stats", GUILayout.Height(25)))
                     {
-                        speedMultiplier = 1f;
+                        overrideWalk = false;
+                        overrideSprint = false;
+                        overrideCrouch = false;
                         jumpMultiplier = 1f;
+                        jumpMultiplierStr = "1";
                         noClipSpeed = 15f;
                         noClipSpeedStr = "15";
                         overridePlayerFov = false;
@@ -312,164 +424,201 @@ namespace LazyConsole
                     else
                     {
                         GUILayout.BeginHorizontal();
-                        GUILayout.Label("Base FOV:", GUILayout.Width(100));
-                        bodycamBaseFovStr = GUILayout.TextField(bodycamBaseFovStr, GUILayout.Width(80));
-                        if (GUILayout.Button("Apply"))
+                        GUILayout.Label("Base FOV:", GUILayout.Width(120));
+                        bodycamBaseFovStr = GUILayout.TextField(bodycamBaseFovStr, GUILayout.Width(90));
+                        if (GUILayout.Button("Apply", GUILayout.Height(22)))
                         {
                             if (TryParseFloat(bodycamBaseFovStr, out float val))
                                 cachedBodycam.baseFOV = Mathf.Clamp(val, 30f, 150f);
                         }
                         GUILayout.EndHorizontal();
 
+                        GUILayout.Space(6);
+
                         GUILayout.BeginHorizontal();
-                        GUILayout.Label("Sprint FOV:", GUILayout.Width(100));
-                        bodycamSprintFovStr = GUILayout.TextField(bodycamSprintFovStr, GUILayout.Width(80));
-                        if (GUILayout.Button("Apply"))
+                        GUILayout.Label("Sprint FOV:", GUILayout.Width(120));
+                        bodycamSprintFovStr = GUILayout.TextField(bodycamSprintFovStr, GUILayout.Width(90));
+                        if (GUILayout.Button("Apply", GUILayout.Height(22)))
                         {
                             if (TryParseFloat(bodycamSprintFovStr, out float val))
                                 cachedBodycam.sprintFOV = Mathf.Clamp(val, 30f, 150f);
                         }
                         GUILayout.EndHorizontal();
 
+                        GUILayout.Space(6);
+
                         GUILayout.BeginHorizontal();
-                        GUILayout.Label("Zoom FOV:", GUILayout.Width(100));
-                        bodycamZoomFovStr = GUILayout.TextField(bodycamZoomFovStr, GUILayout.Width(80));
-                        if (GUILayout.Button("Apply"))
+                        GUILayout.Label("Zoom FOV:", GUILayout.Width(120));
+                        bodycamZoomFovStr = GUILayout.TextField(bodycamZoomFovStr, GUILayout.Width(90));
+                        if (GUILayout.Button("Apply", GUILayout.Height(22)))
                         {
                             if (TryParseFloat(bodycamZoomFovStr, out float val))
                                 cachedBodycam.zoomFOV = Mathf.Clamp(val, 10f, 120f);
                         }
                         GUILayout.EndHorizontal();
 
-                        if (GUILayout.Button("Toggle Flashlight"))
+                        GUILayout.Space(10);
+
+                        if (GUILayout.Button("Toggle Flashlight", GUILayout.Height(25)))
                         {
                             cachedBodycam.ToggleFlashlight();
                         }
                     }
                 }
 
+                GUILayout.Space(4);
                 GUILayout.EndVertical();
             }
 
-            if (GUILayout.Button("AI Settings"))
+            GUILayout.Space(6);
+
+            if (GUILayout.Button("AI Settings", GUILayout.Height(28)))
                 tabAI = !tabAI;
 
             if (tabAI)
             {
                 GUILayout.BeginVertical("box");
+                GUILayout.Space(4);
 
-                freezeMonster = GUILayout.Toggle(freezeMonster, " Freeze AI");
+                bool newFreeze = GUILayout.Toggle(freezeMonster, " Freeze AI");
+                if (newFreeze != freezeMonster)
+                {
+                    ToggleFreezeMonster(newFreeze);
+                }
+
+                GUILayout.Space(4);
                 showMonsterDistance = GUILayout.Toggle(showMonsterDistance, " Show Distance");
+                GUILayout.Space(8);
 
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Width (X/Z):", GUILayout.Width(110));
-                aiWidthStr = GUILayout.TextField(aiWidthStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Width (X/Z):", GUILayout.Width(120));
+                aiWidthStr = GUILayout.TextField(aiWidthStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (TryParseFloat(aiWidthStr, out float val)) aiWidth = Mathf.Max(0.1f, val);
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(6);
+
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Height (Y):", GUILayout.Width(110));
-                aiHeightStr = GUILayout.TextField(aiHeightStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Height (Y):", GUILayout.Width(120));
+                aiHeightStr = GUILayout.TextField(aiHeightStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (TryParseFloat(aiHeightStr, out float val)) aiHeight = Mathf.Max(0.1f, val);
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(6);
+
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Scale (All):", GUILayout.Width(110));
-                aiUniformStr = GUILayout.TextField(aiUniformStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Scale (All):", GUILayout.Width(120));
+                aiUniformStr = GUILayout.TextField(aiUniformStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (TryParseFloat(aiUniformStr, out float val)) aiUniform = Mathf.Max(0.1f, val);
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(6);
+
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("AI Speed (x):", GUILayout.Width(110));
-                aiSpeedStr = GUILayout.TextField(aiSpeedStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("AI Speed (x):", GUILayout.Width(120));
+                aiSpeedStr = GUILayout.TextField(aiSpeedStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (TryParseFloat(aiSpeedStr, out float val)) aiSpeedMult = Mathf.Max(0f, val);
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(6);
+
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Kill Delay (s):", GUILayout.Width(110));
-                aiKillSpeedStr = GUILayout.TextField(aiKillSpeedStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Kill Delay (s):", GUILayout.Width(120));
+                aiKillSpeedStr = GUILayout.TextField(aiKillSpeedStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (TryParseFloat(aiKillSpeedStr, out float val)) aiKillDelay = Mathf.Max(0f, val);
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(6);
+
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Kill Distance:", GUILayout.Width(110));
-                aiKillDistStr = GUILayout.TextField(aiKillDistStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Kill Distance:", GUILayout.Width(120));
+                aiKillDistStr = GUILayout.TextField(aiKillDistStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (TryParseFloat(aiKillDistStr, out float val)) aiKillDist = Mathf.Max(0.1f, val);
                 }
                 GUILayout.EndHorizontal();
 
-                GUILayout.Space(5);
+                GUILayout.Space(10);
 
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Clone Count:", GUILayout.Width(110));
-                aiCloneCountStr = GUILayout.TextField(aiCloneCountStr, GUILayout.Width(70));
-                if (GUILayout.Button("Spawn"))
+                GUILayout.Label("Clone Count:", GUILayout.Width(120));
+                aiCloneCountStr = GUILayout.TextField(aiCloneCountStr, GUILayout.Width(90));
+                if (GUILayout.Button("Spawn", GUILayout.Height(22)))
                 {
                     if (int.TryParse(aiCloneCountStr, out int count))
                         SpawnAIClones(Mathf.Clamp(count, 1, 50));
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(8);
+
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Kill AI"))
+                if (GUILayout.Button("Kill AI", GUILayout.Height(25)))
                 {
                     if (cachedMainAI != null)
                         cachedMainAI.gameObject.SetActive(false);
                 }
-                if (GUILayout.Button("Restore AI"))
+                if (GUILayout.Button("Restore AI", GUILayout.Height(25)))
                 {
                     if (cachedMainAI != null)
                         cachedMainAI.gameObject.SetActive(true);
                 }
                 GUILayout.EndHorizontal();
 
-                if (spawnedClones.Count > 0 && GUILayout.Button($"Destroy Clones ({spawnedClones.Count})"))
+                if (spawnedClones.Count > 0)
                 {
-                    foreach (var c in spawnedClones)
+                    GUILayout.Space(6);
+                    if (GUILayout.Button($"Destroy Clones ({spawnedClones.Count})", GUILayout.Height(25)))
                     {
-                        if (c != null) Destroy(c);
+                        foreach (var c in spawnedClones)
+                        {
+                            if (c != null) Destroy(c);
+                        }
+                        spawnedClones.Clear();
                     }
-                    spawnedClones.Clear();
                 }
 
+                GUILayout.Space(4);
                 GUILayout.EndVertical();
             }
 
-            if (GUILayout.Button("Server Settings"))
+            GUILayout.Space(6);
+
+            if (GUILayout.Button("Server Settings", GUILayout.Height(28)))
                 tabServer = !tabServer;
 
             if (tabServer)
             {
                 GUILayout.BeginVertical("box");
+                GUILayout.Space(4);
 
-                if (GUILayout.Button("Collect All Custards"))
+                if (GUILayout.Button("Collect All Custards", GUILayout.Height(25)))
                 {
                     CollectAllCustards();
                 }
 
-                GUILayout.Space(5);
+                GUILayout.Space(10);
 
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Set Collected:", GUILayout.Width(110));
-                collectedCustardsStr = GUILayout.TextField(collectedCustardsStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Set Collected:", GUILayout.Width(120));
+                collectedCustardsStr = GUILayout.TextField(collectedCustardsStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (int.TryParse(collectedCustardsStr, out int val))
                     {
@@ -479,10 +628,12 @@ namespace LazyConsole
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(6);
+
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Set Required:", GUILayout.Width(110));
-                totalCustardsStr = GUILayout.TextField(totalCustardsStr, GUILayout.Width(70));
-                if (GUILayout.Button("Apply"))
+                GUILayout.Label("Set Required:", GUILayout.Width(120));
+                totalCustardsStr = GUILayout.TextField(totalCustardsStr, GUILayout.Width(90));
+                if (GUILayout.Button("Apply", GUILayout.Height(22)))
                 {
                     if (int.TryParse(totalCustardsStr, out int val))
                     {
@@ -492,20 +643,27 @@ namespace LazyConsole
                 }
                 GUILayout.EndHorizontal();
 
+                GUILayout.Space(4);
                 GUILayout.EndVertical();
             }
 
-            if (GUILayout.Button("World Settings"))
+            GUILayout.Space(6);
+
+            if (GUILayout.Button("World Settings", GUILayout.Height(28)))
                 tabWorld = !tabWorld;
 
             if (tabWorld)
             {
                 GUILayout.BeginVertical("box");
+                GUILayout.Space(4);
+
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Day")) SetTimeOfDay(DayNightController.TimeOfDay.Day);
-                if (GUILayout.Button("Dusk")) SetTimeOfDay(DayNightController.TimeOfDay.Dusk);
-                if (GUILayout.Button("Night")) SetTimeOfDay(DayNightController.TimeOfDay.Night);
+                if (GUILayout.Button("Day", GUILayout.Height(25))) SetTimeOfDay(DayNightController.TimeOfDay.Day);
+                if (GUILayout.Button("Dusk", GUILayout.Height(25))) SetTimeOfDay(DayNightController.TimeOfDay.Dusk);
+                if (GUILayout.Button("Night", GUILayout.Height(25))) SetTimeOfDay(DayNightController.TimeOfDay.Night);
                 GUILayout.EndHorizontal();
+
+                GUILayout.Space(4);
                 GUILayout.EndVertical();
             }
 
