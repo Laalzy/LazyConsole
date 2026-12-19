@@ -4,9 +4,9 @@ using BepInEx;
 using HarmonyLib;
 using UnityEngine;
 
-namespace SlendytubbiesFunMod
+namespace LazyConsole
 {
-    [BepInPlugin("com.yourname.slendytubbiesfun", "Slendytubbies Fun Mod", "1.2.0")]
+    [BepInPlugin("com.laalzy.lazyconsole", "Lazy Console", "1.0.1")]
     public class MainMod : BaseUnityPlugin
     {
         public static MainMod Instance;
