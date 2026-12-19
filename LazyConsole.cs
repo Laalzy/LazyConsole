@@ -6,14 +6,18 @@ using UnityEngine;
 
 namespace LazyConsole
 {
-    [BepInPlugin("com.laalzy.lazyconsole", "Lazy Console", "1.0.1")]
+    [BepInPlugin("com.laalzy.lazyconsole", "LazyConsole", "1.2.0")]
     public class MainMod : BaseUnityPlugin
     {
         public static MainMod Instance;
 
         private bool showMenu = true;
+        private bool cursorUnlocked = false;
         private Rect windowRect = new Rect(20, 20, 350, 540);
         private Vector2 scrollPos = Vector2.zero;
+
+        private CursorLockMode prevLockState = CursorLockMode.Locked;
+        private bool prevCursorVisible = false;
 
         private bool tabPlayer = true;
         private bool subTabPlayer = true;
@@ -65,6 +69,8 @@ namespace LazyConsole
         private bool monsterDefaultsSaved = false;
         private float defaultMonsterWalk = 2.8f, defaultMonsterChase = 4.8f;
 
+        private FPSController cachedFps;
+        private BodycamController cachedBodycam;
         private TinkyWinkyAI cachedMainAI;
         private List<GameObject> spawnedClones = new List<GameObject>();
 
@@ -76,20 +82,31 @@ namespace LazyConsole
             Instance = this;
             gameObject.AddComponent<InfoConsole>();
 
-            var harmony = new Harmony("com.yourname.slendytubbiesfun");
+            var harmony = new Harmony("com.laalzy.lazyconsole");
             harmony.PatchAll();
         }
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.Insert))
+            if (Input.GetKeyDown(KeyCode.F1))
+               {
+                 showMenu = !showMenu;
+               }
+
+            if (Input.GetKeyDown(KeyCode.L))
+               {
+                 cursorUnlocked = !cursorUnlocked;
+                 Cursor.visible = cursorUnlocked;
+                 Cursor.lockState = cursorUnlocked ? CursorLockMode.None : CursorLockMode.Locked;
+               }
+
+            if (Input.GetKeyDown(KeyCode.V))
             {
-                showMenu = !showMenu;
-                Cursor.visible = showMenu;
-                Cursor.lockState = showMenu ? CursorLockMode.None : CursorLockMode.Locked;
+                noClip = !noClip;
+                SetCharacterController(!noClip);
             }
 
-            if (TinkyWinkyAI.Instance != null)
+            if (cachedMainAI == null && TinkyWinkyAI.Instance != null)
             {
                 cachedMainAI = TinkyWinkyAI.Instance;
             }
@@ -105,44 +122,48 @@ namespace LazyConsole
 
         private void ApplyPlayerStats()
         {
-            var fps = FindFirstObjectByType<FPSController>();
-            if (fps != null)
+            if (cachedFps == null)
+                cachedFps = FindFirstObjectByType<FPSController>();
+
+            if (cachedFps != null)
             {
                 if (!fpsDefaultsSaved)
                 {
-                    fpsWalk = fps.walkSpeed;
-                    fpsRun = fps.runSpeed;
-                    fpsJump = fps.jumpHeight;
+                    fpsWalk = cachedFps.walkSpeed;
+                    fpsRun = cachedFps.runSpeed;
+                    fpsJump = cachedFps.jumpHeight;
                     fpsDefaultsSaved = true;
                 }
-                fps.walkSpeed = fpsWalk * speedMultiplier;
-                fps.runSpeed = fpsRun * speedMultiplier;
-                fps.jumpHeight = fpsJump * jumpMultiplier;
+                cachedFps.walkSpeed = fpsWalk * speedMultiplier;
+                cachedFps.runSpeed = fpsRun * speedMultiplier;
+                cachedFps.jumpHeight = fpsJump * jumpMultiplier;
 
-                if (overridePlayerFov && fps.playerCamera != null)
+                if (overridePlayerFov && cachedFps.playerCamera != null)
                 {
-                    fps.playerCamera.fieldOfView = customPlayerFov;
+                    cachedFps.playerCamera.fieldOfView = customPlayerFov;
                 }
             }
 
-            var bodycam = FindFirstObjectByType<BodycamController>();
-            if (bodycam != null)
+            if (cachedBodycam == null)
+                cachedBodycam = FindFirstObjectByType<BodycamController>();
+
+            if (cachedBodycam != null)
             {
                 if (!bodyDefaultsSaved)
                 {
-                    bodyWalk = bodycam.walkSpeed;
-                    bodySprint = bodycam.sprintSpeed;
-                    bodyCrouch = bodycam.crouchSpeed;
-                    bodyJump = bodycam.jumpHeight;
+                    bodyWalk = cachedBodycam.walkSpeed;
+                    bodySprint = cachedBodycam.sprintSpeed;
+                    bodyCrouch = cachedBodycam.crouchSpeed;
+                    bodyJump = cachedBodycam.jumpHeight;
                     bodyDefaultsSaved = true;
                 }
-                bodycam.walkSpeed = bodyWalk * speedMultiplier;
-                bodycam.sprintSpeed = bodySprint * speedMultiplier;
-                bodycam.crouchSpeed = bodyCrouch * speedMultiplier;
-                bodycam.jumpHeight = bodyJump * jumpMultiplier;
+                cachedBodycam.walkSpeed = bodyWalk * speedMultiplier;
+                cachedBodycam.sprintSpeed = bodySprint * speedMultiplier;
+                cachedBodycam.crouchSpeed = bodyCrouch * speedMultiplier;
+                cachedBodycam.jumpHeight = bodyJump * jumpMultiplier;
             }
 
-            if (overridePlayerFov && fps == null && Camera.main != null && bodycam == null)
+            if (overridePlayerFov && cachedFps == null && cachedBodycam == null && Camera.main != null)
             {
                 Camera.main.fieldOfView = customPlayerFov;
             }
@@ -150,10 +171,9 @@ namespace LazyConsole
 
         private void ApplyMonsterStats()
         {
-            var tinky = cachedMainAI;
-            if (tinky != null)
+            if (cachedMainAI != null)
             {
-                ApplyStatsToAI(tinky);
+                ApplyStatsToAI(cachedMainAI);
             }
 
             for (int i = spawnedClones.Count - 1; i >= 0; i--)
@@ -204,7 +224,7 @@ namespace LazyConsole
 
             if (!showMenu) return;
 
-            windowRect = GUI.Window(0, windowRect, DrawMenu, "Slendytubbies Console");
+            windowRect = GUI.Window(0, windowRect, DrawMenu, "LazyConsole");
         }
 
         private void DrawMenu(int id)
@@ -285,8 +305,7 @@ namespace LazyConsole
 
                 if (subTabBodycam)
                 {
-                    var bodycam = FindFirstObjectByType<BodycamController>();
-                    if (bodycam == null)
+                    if (cachedBodycam == null)
                     {
                         GUILayout.Label("BodycamController not found in scene.");
                     }
@@ -298,7 +317,7 @@ namespace LazyConsole
                         if (GUILayout.Button("Apply"))
                         {
                             if (TryParseFloat(bodycamBaseFovStr, out float val))
-                                bodycam.baseFOV = Mathf.Clamp(val, 30f, 150f);
+                                cachedBodycam.baseFOV = Mathf.Clamp(val, 30f, 150f);
                         }
                         GUILayout.EndHorizontal();
 
@@ -308,7 +327,7 @@ namespace LazyConsole
                         if (GUILayout.Button("Apply"))
                         {
                             if (TryParseFloat(bodycamSprintFovStr, out float val))
-                                bodycam.sprintFOV = Mathf.Clamp(val, 30f, 150f);
+                                cachedBodycam.sprintFOV = Mathf.Clamp(val, 30f, 150f);
                         }
                         GUILayout.EndHorizontal();
 
@@ -318,13 +337,13 @@ namespace LazyConsole
                         if (GUILayout.Button("Apply"))
                         {
                             if (TryParseFloat(bodycamZoomFovStr, out float val))
-                                bodycam.zoomFOV = Mathf.Clamp(val, 10f, 120f);
+                                cachedBodycam.zoomFOV = Mathf.Clamp(val, 10f, 120f);
                         }
                         GUILayout.EndHorizontal();
 
                         if (GUILayout.Button("Toggle Flashlight"))
                         {
-                            bodycam.ToggleFlashlight();
+                            cachedBodycam.ToggleFlashlight();
                         }
                     }
                 }
@@ -542,12 +561,8 @@ namespace LazyConsole
 
         private GameObject GetLocalPlayer()
         {
-            var fps = FindFirstObjectByType<FPSController>();
-            if (fps != null) return fps.gameObject;
-
-            var bodycam = FindFirstObjectByType<BodycamController>();
-            if (bodycam != null) return bodycam.gameObject;
-
+            if (cachedFps != null) return cachedFps.gameObject;
+            if (cachedBodycam != null) return cachedBodycam.gameObject;
             return GameObject.FindGameObjectWithTag("Player");
         }
 
@@ -583,7 +598,7 @@ namespace LazyConsole
             return float.TryParse(input.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out result);
         }
     }
-// Godmode patch by Laalzy
+
     [HarmonyPatch(typeof(TinkyWinkyAI), "TriggerJumpscareDeath")]
     public class Patch_BlockJumpscare
     {
