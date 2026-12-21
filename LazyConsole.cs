@@ -305,7 +305,7 @@ namespace LazyConsole
         {
             godMode = GUILayout.Toggle(godMode, " God Mode");
 
-            bool newNoClip = GUILayout.Toggle(noClip, " NoClip [V]");
+            bool newNoClip = GUILayout.Toggle(noClip, " NoClip");
             if (newNoClip != noClip)
             {
                 noClip = newNoClip;
